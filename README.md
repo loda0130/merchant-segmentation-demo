@@ -1,11 +1,11 @@
 # 商家圈组 Demo
 基于条件圈选店铺，支持自动新增和剔除、历史人工保护、组内店铺明细及两类操作历史。
 
-**当前版本：0.2.0 静态交互 Demo。** 进入「潜力店铺组」，点击「模拟扫描」可运行 PRD 第 7 节的六店验收场景。
+**当前版本 V1.1.0 静态交互 Demo。** 在列表对「潜力店铺组」点击「手动更新」，可运行 PRD 第 7 节的六店验收场景。
 
 - [业务入口](docs/index.html)
 - [设计预览](docs/design-preview.html)
-- [产品需求](specs/PRD.md)
+- [PRD · 开发对照版](specs/PRD.md)
 - [视觉规范](specs/DESIGN.md)
 - [开发任务](specs/TASK.md)
 - [本轮执行指令](specs/CODEX_PROMPT.md)
