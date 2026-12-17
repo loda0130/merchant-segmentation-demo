@@ -159,7 +159,7 @@
 
   function openDetail(group, trigger) {
     listOrigin = { id: group.id, selector: trigger.closest(".shop-count-cell") ? ".shop-count-cell" : "td:first-child" };
-    detail = { group, keyword: "", source: "", feedback: "" };
+    detail = { group, keyword: "", feedback: "" };
     $("list-view").hidden = true;
     $("detail-view").hidden = false;
     renderDetail();
@@ -178,7 +178,7 @@
 
   function renderDetail(focusAction) {
     if (!detail) return;
-    const { group, keyword, source, feedback } = detail;
+    const { group, keyword, feedback } = detail;
     const { id, policy } = group;
     const summary = counts(group);
     const pending = pendingStatus(group);
@@ -214,16 +214,15 @@
           <h2 id="members-title">组内店铺（${summary.members}）</h2>
           <form id="detail-filter" class="detail-filter" aria-label="筛选店铺">
             <label class="field">店铺名称 / ID<input type="search" name="keyword" value="${esc(keyword)}" placeholder="输入名称或 ID"></label>
-            <label class="field">来源<select name="source"><option value="">全部来源</option>${options(sourceNames, source)}</select></label>
             <button class="button" type="submit">查询</button>${button("重置", "reset-detail")}
           </form>
         </div>
         <div class="table-scroll detail-table" tabindex="0" role="region" aria-label="店铺表格">
           <table><thead><tr>
             <th scope="col" class="shop-col">店铺信息</th><th scope="col" class="type-col">类型</th>
-            <th scope="col" class="tag-col">标签</th><th scope="col" class="money-col numeric">累计充值 EUR</th>
+            <th scope="col" class="tag-col">标签</th>
             <th scope="col" class="category-col">主营大类</th><th scope="col" class="self-col">自营</th>
-            <th scope="col">匹配与保护</th><th scope="col" class="origin-col">来源 / 时间</th>
+            <th scope="col">匹配与保护</th><th scope="col" class="origin-col">加入时间</th>
           </tr></thead><tbody id="detail-rows"></tbody></table>
         </div>
         <footer class="panel-footer"><span id="detail-count" aria-live="polite"></span></footer>
@@ -241,12 +240,12 @@
   }
 
   function visibleShops() {
-    const { group, keyword, source } = detail;
+    const { group, keyword } = detail;
     const term = keyword.trim().toLowerCase();
     return [...state.members.get(group.id).values()].map((member) => ({
       member, shop: state.shops.get(member.shopId)
     })).filter(({ shop, member }) => shop &&
-      (shop.name.toLowerCase().includes(term) || shop.id.includes(term)) && (!source || member.source === source));
+      (shop.name.toLowerCase().includes(term) || shop.id.includes(term)));
   }
 
   function shopRow({ shop, member }) {
@@ -255,21 +254,21 @@
     const decision = state.overrides.get(group.id).get(shop.id)?.decision;
     const protection = decision === "FORCE_IN" ? "手动加入保护" : decision === "FORCE_OUT" ? "手动删除保护" : "";
     return `<tr data-shop="${shop.id}">
-      <td><span class="record-name">${esc(shop.name)}</span><span class="record-id">${shop.id}</span></td>
+      <td><span class="record-name">${esc(shop.name)}</span><span class="record-id">${shop.id}</span><span class="record-id">负责小二：${esc(shop.owner || "—")}</span></td>
       <td>${esc(shop.types?.join("、") || "—")}</td><td>${esc(shop.tags?.join("、") || "—")}</td>
-      <td class="numeric">${model.formatMoney(shop.totalRechargeMinor)}</td><td>${esc(shop.categoryId ?? "—")}</td>
+      <td>${esc(shop.categoryId ?? "—")}</td>
       <td>${shop.isSelfOperated == null ? "—" : shop.isSelfOperated ? "是" : "否"}</td>
       <td><p class="match-text">${esc(result.matched ? "满足圈选规则" : result.reasons.join("、"))}</p>
         ${protection ? `<span class="badge badge-pending">${protection}</span>` : ""}</td>
-      <td>${sourceNames[member.source]}${member.joinedAt ? `<br>${time(member.joinedAt)}` : ""}</td>
+      <td>${member.joinedAt ? time(member.joinedAt) : "—"}</td>
     </tr>`;
   }
 
   function renderShops() {
     const items = visibleShops();
-    const { keyword, source } = detail;
-    const message = keyword || source ? "没有符合筛选条件的店铺。" : "圈组内暂无店铺。";
-    $("detail-rows").innerHTML = items.map(shopRow).join("") || emptyRow(8, message);
+    const { keyword } = detail;
+    const message = keyword ? "没有符合筛选条件的店铺。" : "圈组内暂无店铺。";
+    $("detail-rows").innerHTML = items.map(shopRow).join("") || emptyRow(7, message);
     $("detail-count").textContent = `共 ${items.length} 家店铺`;
   }
 
@@ -359,10 +358,8 @@
       name: read("name"), note: read("note"), interval: read("interval"),
       conditions: [...form.querySelectorAll(".condition-row")].map((row, index) => ({
         join: read(`join-${index}`), type: read(`type-${index}`), operator: read(`operator-${index}`),
-        input: row.querySelector("input[data-tags], input[data-shop-ids]")?.value ?? "",
-        values: row.querySelector("select[data-single-value]")
-          ? [row.querySelector("select[data-single-value]").value]
-          : [...row.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value),
+        input: row.querySelector("[data-tags], [data-shop-ids], textarea")?.value,
+        values: [...row.querySelectorAll("select[data-single-value]")].map(select => select.value),
         value: row.querySelector("select[data-self-operated]")?.value
       }))
     };
@@ -397,26 +394,30 @@
 
   function conditionValueEditor({ type, operator, input, values = [], value }, index) {
     const name = `value-${index}`;
-    const single = model.isSingleValue(operator);
+    if (operator === "in" || operator === "notIn") {
+      const choices = { types: model.types, categories: model.categories, selfOperated: ["是", "否"] }[type];
+      const hint = choices ? choices.join("、") : type === "tags" ? "标签 ID" : "店铺 ID";
+      const content = input ?? (value ? (value === "yes" ? "是" : "否") : values.join("\n"));
+      return `<label class="field">值（每行一项）<textarea rows="3" name="${name}" placeholder="${hint}，换行分隔" aria-describedby="error-${name}">${esc(content)}</textarea>${fieldError(name)}</label>`;
+    }
+    const items = input?.trim().split(/\r?\n/) ?? values;
+    const first = items.length === 1 ? items[0] : "";
     switch (type) {
       case "tags":
-        return textField("值", name, input, 'data-tags placeholder="标签 ID，用空格或逗号分隔"');
+        return textField("值", name, first, 'data-tags placeholder="输入一个标签 ID"');
       case "shopIds":
-        return textField("值", name, input, `data-shop-ids placeholder="${single ? "输入一个完整店铺 ID" : "店铺 ID，用空格或逗号分隔"}"`);
+        return textField("值", name, first, 'data-shop-ids placeholder="输入一个店铺 ID"');
       case "types":
       case "categories": {
         const allowed = type === "types" ? model.types : model.categories;
-        if (single) return `<label class="field">值<select name="${name}" data-single-value aria-describedby="error-${name}">
-          ${option("", "请选择", values.length === 1 ? values[0] : "")}
-          ${allowed.map((entry) => option(entry, entry, values.length === 1 ? values[0] : "")).join("")}
+        return `<label class="field">值<select name="${name}" data-single-value aria-describedby="error-${name}">
+          ${option("", "请选择", first)}
+          ${allowed.map((entry) => option(entry, entry, first)).join("")}
           </select>${fieldError(name)}</label>`;
-        return `<fieldset><legend>值</legend><div class="choices">
-          ${allowed.map((entry) => `<label><input type="checkbox" name="${name}" value="${entry}" aria-describedby="error-${name}"${values.includes(entry) ? " checked" : ""}>${entry}</label>`).join("")}
-          </div>${fieldError(name)}</fieldset>`;
       }
       case "selfOperated":
         return `<label class="field">值<select name="${name}" data-self-operated>
-          ${options({ yes: "是", no: "否" }, value)}</select></label>`;
+          ${options({ yes: "是", no: "否" }, value ?? (first === "否" ? "no" : "yes"))}</select></label>`;
       default:
         return '<label class="field">值<input placeholder="请先选择类型" disabled></label>';
     }
@@ -435,7 +436,7 @@
     const dialog = $("editor-dialog");
     const interval = model.scanIntervalHours;
     const rows = group ? model.ruleConditions(group.rule).filter(({ type }) => type !== "recharge").map(model.editableCondition).map((condition) => ({
-      ...condition, input: condition.values?.join("、"),
+      ...condition, input: condition.values?.join("\n"),
       value: condition.value == null ? undefined : condition.value ? "yes" : "no"
     })) : [{ join: "AND", type: "" }];
     const title = group ? "编辑圈组" : "创建圈组";
@@ -464,7 +465,7 @@
         <p id="editor-error" class="feedback feedback-error" role="alert"></p>
       </section>`;
     dialog.innerHTML = dialogMarkup("editor-title", title, body,
-      closeButton() + '<button class="button button-primary" type="submit">预览保存</button>', "editor-form", group?.id);
+      closeButton() + '<button class="button button-primary" type="submit">确认</button>', "editor-form", group?.id);
     const form = $("editor-form");
 
     function updateExpression() {
@@ -721,12 +722,6 @@
     Object.assign(detail, Object.fromEntries(new FormData(event.target)));
     renderShops();
   });
-  $("detail-view").addEventListener("change", (event) => {
-    if (event.target.name !== "source") return;
-    Object.assign(detail, Object.fromEntries(new FormData($("detail-filter"))));
-    renderShops();
-  });
-
   document.addEventListener("click", (event) => {
     const control = event.target.closest("button[data-action]");
     if (!control) return;
@@ -753,8 +748,7 @@
       case "delete": confirmStatus(group, action, control); break;
       case "reset-detail":
         $("detail-filter").elements.keyword.value = "";
-        $("detail-filter").elements.source.value = "";
-        Object.assign(detail, { keyword: "", source: "" });
+        Object.assign(detail, { keyword: "" });
         renderShops();
         break;
       case "close-dialog": control.closest("dialog").close(); break;

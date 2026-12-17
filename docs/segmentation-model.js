@@ -5,15 +5,12 @@ const Segmentation = (() => {
   const categories = ["家居", "办公", "服饰"];
   const tagJoins = { AND: "且", OR: "或", "AND NOT": "且非" };
   const conditionTypes = { tags: "店铺标签", types: "店铺类型", categories: "主营大类", shopIds: "店铺 ID" };
-  const membershipOperators = { eq: "等于", ne: "不等于", in: "属于任一", notIn: "不属于任何" };
-  const conditionOperators = {
-    tags: { in: "包含任一", notIn: "不包含任何" },
-    types: { eq: "包含", ne: "不包含", in: "包含任一", notIn: "不包含任何" },
-    categories: membershipOperators,
-    shopIds: membershipOperators,
-    selfOperated: { eq: "等于", ne: "不等于" }
+  const operators = {
+    contains: "包含", notContains: "不包含", eq: "等于", ne: "不等于",
+    in: "包含以下各项", notIn: "不包含以下各项"
   };
-  const isSingleValue = (operator) => operator === "eq" || operator === "ne";
+  const conditionOperators = Object.fromEntries([...Object.keys(conditionTypes), "selfOperated"].map(type => [type, operators]));
+  const isSingleValue = (operator) => ["contains", "notContains", "eq", "ne"].includes(operator);
   const scanIntervalHours = 1;
   const maintenancePolicy = { autoAdd: true, autoRemove: true, intervalHours: scanIntervalHours };
   const operator = "示例运营";
@@ -103,10 +100,18 @@ const Segmentation = (() => {
         errors[`operator-${index}`] = "请选择适用的运算符。";
       }
       const condition = operator ? { type, join, operator } : { type, join };
+      if (["in", "notIn"].includes(operator) && row.input != null) {
+        const values = [...new Set(row.input.split(/\r?\n/).map(line => line.trim()).filter(Boolean))];
+        const allowed = { types, categories, selfOperated: ["是", "否"] }[type];
+        if (!values.length || values.some(v => allowed ? !allowed.includes(v) : !/^\d+$/.test(v))) {
+          errors[valueField] = allowed ? "每行填写一项，可选：" + allowed.join("、") : "每行填写一个数字 ID。";
+        }
+        if (type !== "selfOperated" || allowSelfOperated) return { ...condition, values };
+      }
       switch (type) {
         case "tags": {
           const values = parseIds(row.input);
-          if (!values.length || values.some((id) => !/^\d+$/.test(id))) errors[valueField] = "请填写数字标签 ID。";
+          if (isSingleValue(operator) ? !/^\d+$/.test(row.input.trim()) : !values.length || values.some((id) => !/^\d+$/.test(id))) errors[valueField] = "请填写数字标签 ID。";
           return { ...condition, values };
         }
         case "shopIds": {
@@ -199,7 +204,7 @@ const Segmentation = (() => {
   function ruleConditionValues(rule, dimension) {
     return [...new Set(ruleConditions(rule).filter(({ type }) => type === dimension).flatMap((condition) => {
       if (dimension === "recharge") return [describeRecharge(condition)];
-      if (dimension === "selfOperated") return [condition.value ? "是" : "否"];
+      if (dimension === "selfOperated" && !condition.values) return [condition.value ? "是" : "否"];
       return condition.values;
     }))];
   }
@@ -207,7 +212,7 @@ const Segmentation = (() => {
   function describeCondition({ type, operator, values, min, max, value }) {
     const alternatives = (items) => items.length > 1 ? `(${items.join(" 或 ")})` : items[0];
     if (operator && Object.hasOwn(conditionOperators[type] ?? {}, operator)) {
-      const operand = type === "selfOperated" ? (value == null ? "" : value ? "是" : "否")
+      const operand = type === "selfOperated" && !values ? (value == null ? "" : value ? "是" : "否")
         : values?.length ? alternatives(values) : "";
       const field = type === "selfOperated" ? "自营" : conditionTypes[type];
       return operand ? `${field} ${conditionOperators[type][operator]} ${operand}` : "";
@@ -234,23 +239,25 @@ const Segmentation = (() => {
     return lines;
   }
 
-  function checkCondition(shop, { type, values, min, max, value }) {
+  function checkCondition(shop, { type, values, min, max, value, operator }) {
     const result = (matched, reason) => ({ matched, reason: matched ? "" : reason });
+    const contains = ["contains", "notContains"].includes(operator);
+    const matches = entry => contains ? entry.includes(values[0]) : values.includes(entry);
     switch (type) {
       case "tags":
         if (!Array.isArray(shop.tags)) return result(null, "缺少店铺标签");
-        return result(values.some((id) => shop.tags.includes(id)), "不满足标签表达式");
+        return result(shop.tags.some(matches), "不满足标签表达式");
       case "shopIds":
         if (!shop.id) return result(null, "缺少店铺 ID");
-        return result(values.includes(shop.id), "店铺 ID 不匹配");
+        return result(matches(shop.id), "店铺 ID 不匹配");
       case "types":
         if (!Array.isArray(shop.types) || !shop.types.length || shop.types.some((entry) => !has(entry, types))) {
           return result(null, "店铺类型缺失或未知");
         }
-        return result(values.some((entry) => shop.types.includes(entry)), "店铺类型不匹配");
+        return result(shop.types.some(matches), "店铺类型不匹配");
       case "categories":
         if (!has(shop.categoryId, categories)) return result(null, "主营大类缺失或未知");
-        return result(values.includes(shop.categoryId), "主营大类不匹配");
+        return result(matches(shop.categoryId), "主营大类不匹配");
       case "recharge": {
         const amount = shop.totalRechargeMinor;
         if (!Number.isSafeInteger(amount) || amount < 0 || shop.currency !== "EUR") {
@@ -262,7 +269,7 @@ const Segmentation = (() => {
       }
       case "selfOperated":
         if (typeof shop.isSelfOperated !== "boolean") return result(null, "缺少自营属性");
-        return result(shop.isSelfOperated === value, "自营属性不匹配");
+        return result(values ? values.includes(shop.isSelfOperated ? "是" : "否") : shop.isSelfOperated === value, "自营属性不匹配");
     }
   }
 
@@ -271,7 +278,7 @@ const Segmentation = (() => {
     let reasons = [];
     ruleConditions(rule).forEach((condition, index) => {
       const result = checkCondition(shop, condition);
-      const negate = condition.join === "AND NOT" || ["ne", "notIn"].includes(condition.operator);
+      const negate = condition.join === "AND NOT" || ["ne", "notIn", "notContains"].includes(condition.operator);
       const hit = negate ? result.matched === false : result.matched === true;
       if (!index) matched = hit;
       else if (condition.join === "OR") matched = matched || hit;
@@ -479,16 +486,16 @@ const Segmentation = (() => {
 
   function createDemo() {
     const shopRows = [
-      ["900001", "星砂生活馆", ["101"], ["海外仓"], 150000, "家居", false],
-      ["900002", "纸鸢文具铺", ["102"], ["海外仓"], 150000, "办公", false],
-      ["900003", "青禾衣橱", ["102"], ["集运"], 20000, "服饰", false],
-      ["900004", "微光办公社", ["101"], ["海外仓"], 150000, "办公", false],
-      ["900005", "白帆家居铺", ["101"], ["海外仓"], 200000, "家居", false],
-      ["900006", "松果服饰店", ["102"], ["自发货"], 30000, "服饰", true]
+      ["900001", "林夏", "星砂生活馆", ["101"], ["海外仓"], 150000, "家居", false],
+      ["900002", "周宁", "纸鸢文具铺", ["102"], ["海外仓"], 150000, "办公", false],
+      ["900003", "苏禾", "青禾衣橱", ["102"], ["集运"], 20000, "服饰", false],
+      ["900004", "程远", "微光办公社", ["101"], ["海外仓"], 150000, "办公", false],
+      ["900005", "林夏", "白帆家居铺", ["101"], ["海外仓"], 200000, "家居", false],
+      ["900006", "周宁", "松果服饰店", ["102"], ["自发货"], 30000, "服饰", true]
     ];
     const state = {
-      shops: new Map(shopRows.map(([id, name, tags, types, totalRechargeMinor, categoryId, isSelfOperated]) =>
-        [id, { id, name, tags, types, totalRechargeMinor, currency: "EUR", categoryId, isSelfOperated }]
+      shops: new Map(shopRows.map(([id, owner, name, tags, types, totalRechargeMinor, categoryId, isSelfOperated]) =>
+        [id, { id, owner, name, tags, types, totalRechargeMinor, currency: "EUR", categoryId, isSelfOperated }]
       )),
       groups: new Map(), members: new Map(), overrides: new Map(), scans: new Map(),
       configLogs: [], memberLogs: [], nextGroup: 1001, nextBatch: 1

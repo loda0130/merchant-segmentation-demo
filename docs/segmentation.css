@@ -126,11 +126,11 @@
 .segmentation .detail-filter { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .segmentation .detail-tools > h2 { margin-bottom: 10px; }
 .segmentation .detail-filter .field { width: min(200px, 100%); }
-.segmentation .detail-table table { min-width: 1060px; }
+.segmentation .detail-table table { min-width: 935px; }
 .segmentation .detail-table .shop-col { width: 155px; }
 .segmentation .detail-table .type-col { width: 95px; }
 .segmentation .detail-table .tag-col { width: 100px; }
-.segmentation .detail-table .money-col { width: 125px; }
+.segmentation .condition-value textarea { min-height: 76px; resize: vertical; }
 .segmentation .detail-table .category-col { width: 85px; }
 .segmentation .detail-table .self-col { width: 70px; }
 .segmentation .detail-table .origin-col { width: 172px; }
